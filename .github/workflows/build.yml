@@ -1,0 +1,65 @@
+name: dolphin-bo1
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch ou tag do Dolphin"
+        default: "master"
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Liberar espaco em disco
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost || true
+      - uses: actions/checkout@v4
+        with:
+          repository: dolphin-emu/dolphin
+          ref: ${{ inputs.ref }}
+          submodules: recursive
+          fetch-depth: 1
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - name: Aceitar licencas do SDK
+        run: |
+          SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n1)
+          yes | "$SDKM" --licenses > /dev/null || true
+      - name: Ajustes do Black Ops 1 (SC7E52)
+        run: |
+          mkdir -p Data/Sys/GameSettings
+          F=Data/Sys/GameSettings/SC7E52.ini
+          if [ -f "$F" ]; then echo "--- SC7E52.ini ja existia, conteudo original:"; cat "$F"; fi
+          cat >> "$F" << 'EOF_INI'
+
+          # Ajustes de desempenho para Call of Duty: Black Ops (Wii, USA)
+          [Core]
+          CPUThread = True
+          DSPHLE = True
+
+          [Video_Settings]
+          InternalResolution = 1
+          ShaderCompilationMode = 3
+          SafeTextureCacheColorSamples = 0
+
+          [Video_Hacks]
+          EFBAccessEnable = False
+          BBoxEnable = False
+          EFBToTextureEnable = True
+          EOF_INI
+          echo "--- SC7E52.ini final:"; cat "$F"
+      - name: Compilar so para arm64, nativo em Release
+        run: |
+          cd Source/Android/app
+          B=$(ls build.gradle.kts build.gradle 2>/dev/null | head -n1)
+          echo "arquivo de build: $B"
+          grep -n "CMAKE_BUILD_TYPE\|abiFilters" "$B" || true
+          sed -i 's/RelWithDebInfo/Release/' "$B"
+          grep -n "CMAKE_BUILD_TYPE" "$B" || true
+      - name: Compilar (leva mais de 1 hora)
+        working-directory: Source/Android
+        run: ./gradlew assembleDebug -Pandroid.injected.build.abi=arm64-v8a --no-daemon --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dolphin-bo1-apk
+          path: Source/Android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
